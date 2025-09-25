@@ -1,0 +1,106 @@
+---
+# Role: multivendor_change — apply VLAN + interface description safely
+
+- name: Pre-change backup on Junos
+  when: "'junos' in group_names"
+  junipernetworks.junos.junos_config:
+    backup: yes
+
+- name: IOS pre-change show (artifact only)
+  when: "'ios' in group_names"
+  cisco.ios.ios_command:
+    commands:
+      - show running-config | section ^vlan
+      - show running-config | section ^interface {{ ios_access_port }}
+  register: ios_pre
+
+# Dry-run (can be suppressed if running without --check)
+- name: Junos preview
+  when: "'junos' in group_names"
+  junipernetworks.junos.junos_config:
+    check: true
+    diff: true
+    lines: "{{ lookup('template', 'junos_vlan_iface.j2').splitlines() }}"
+
+- name: IOS preview (vlan)
+  when: "'ios' in group_names"
+  cisco.ios.ios_config:
+    diff_against: running
+    diff_ignore_lines: ["^!"]
+    parents: ["vlan {{ vlan_id }}"]
+    lines: ["name {{ vlan_name }}"]
+  check_mode: yes
+
+- name: IOS preview (interface)
+  when: "'ios' in group_names"
+  cisco.ios.ios_config:
+    diff_against: running
+    diff_ignore_lines: ["^!"]
+    parents: ["interface {{ ios_access_port }}"]
+    lines:
+      - "description {{ iface_desc }}"
+      - "switchport mode access"
+      - "switchport access vlan {{ vlan_id }}"
+  check_mode: yes
+
+# Apply section
+- name: Apply Junos config (commit-confirm)
+  when: "'junos' in group_names"
+  junipernetworks.junos.junos_config:
+    lines: "{{ lookup('template', 'junos_vlan_iface.j2').splitlines() }}"
+    comment: "Day4 role apply"
+    commit: yes
+    confirm: "{{ commit_confirm_seconds }}"
+
+- name: Apply IOS VLAN
+  when: "'ios' in group_names and state == 'present'"
+  cisco.ios.ios_config:
+    parents: ["vlan {{ vlan_id }}"]
+    lines: ["name {{ vlan_name }}"]
+    save_when: modified
+
+- name: Remove IOS VLAN (absent)
+  when: "'ios' in group_names and state == 'absent'"
+  cisco.ios.ios_config:
+    lines: ["no vlan {{ vlan_id }}"]
+    save_when: modified
+
+- name: Apply IOS interface
+  when: "'ios' in group_names and state == 'present'"
+  cisco.ios.ios_config:
+    parents: ["interface {{ ios_access_port }}"]
+    lines:
+      - "description {{ iface_desc }}"
+      - "switchport mode access"
+      - "switchport access vlan {{ vlan_id }}"
+    save_when: modified
+
+- name: Remove IOS interface vlan/desc (absent)
+  when: "'ios' in group_names and state == 'absent'"
+  cisco.ios.ios_config:
+    parents: ["interface {{ ios_access_port }}"]
+    lines:
+      - "no description"
+      - "no switchport access vlan {{ vlan_id }}"
+
+# Validation gates
+- name: Validate Junos change
+  when: "'junos' in group_names and validate_after_change"
+  junipernetworks.junos.junos_command:
+    commands:
+      - "show vlans | display set | match {{ vlan_name }}"
+      - "show interfaces descriptions {{ junos_access_port }} | match {{ iface_desc }}"
+  register: jvalidate
+
+- name: Confirm Junos commit on success
+  when: "'junos' in group_names and validate_after_change and confirm_on_validate and (jvalidate.stdout[0] is search(vlan_name)) and (jvalidate.stdout[1] is search(iface_desc))"
+  junipernetworks.junos.junos_command:
+    commands: ["request system commit"]
+
+- name: Validate IOS change
+  when: "'ios' in group_names and validate_after_change"
+  cisco.ios.ios_command:
+    commands:
+      - "show vlan brief | include {{ vlan_id }}"
+      - "show interface {{ ios_access_port }} description | include {{ iface_desc }}"
+  register: ios_validate

@@ -1,0 +1,8 @@
+---
+- name: Day 4 Site Play — Multi-vendor change via role
+  hosts: "{{ target | default('canary') }}"
+  gather_facts: no
+  serial: 25
+  any_errors_fatal: true
+  roles:
+    - role: multivendor_change

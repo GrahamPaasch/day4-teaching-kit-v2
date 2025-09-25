@@ -1,0 +1,23 @@
+---
+- name: Preflight — reachability & facts
+  hosts: "{{ target | default('canary') }}"
+  gather_facts: no
+  serial: 10
+  tasks:
+    - name: Junos facts
+      when: "'junos' in group_names"
+      junipernetworks.junos.junos_facts:
+      register: jf
+    - name: Junos check
+      when: jf is defined
+      assert:
+        that: [ "jf.ansible_facts.ansible_net_hostname is defined" ]
+
+    - name: IOS facts
+      when: "'ios' in group_names"
+      cisco.ios.ios_facts:
+      register: ifacts
+    - name: IOS check
+      when: ifacts is defined
+      assert:
+        that: [ "ifacts.ansible_facts.ansible_net_hostname is defined" ]

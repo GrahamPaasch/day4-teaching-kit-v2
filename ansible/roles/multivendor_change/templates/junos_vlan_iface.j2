@@ -1,0 +1,11 @@
+{# Jinja2 template for Junos VLAN + interface description #}
+{% if state == 'present' %}
+set vlans {{ vlan_name }} vlan-id {{ vlan_id }}
+set interfaces {{ junos_access_port }} unit 0 family ethernet-switching port-mode access
+set interfaces {{ junos_access_port }} unit 0 family ethernet-switching vlan members {{ vlan_name }}
+set interfaces {{ junos_access_port }} description {{ iface_desc }}
+{% else %}
+delete interfaces {{ junos_access_port }} description
+delete interfaces {{ junos_access_port }} unit 0 family ethernet-switching vlan members {{ vlan_name }}
+delete vlans {{ vlan_name }}
+{% endif %}

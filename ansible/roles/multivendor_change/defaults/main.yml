@@ -1,0 +1,6 @@
+---
+# Whether to add or remove the VLAN/description
+state: present  # present|absent
+
+# Validation toggle
+validate_after_change: true

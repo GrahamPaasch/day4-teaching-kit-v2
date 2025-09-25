@@ -1,0 +1,2 @@
+Interface                      Status         Protocol Description
+Gi1/0/10                       up             up       LAB4A access port

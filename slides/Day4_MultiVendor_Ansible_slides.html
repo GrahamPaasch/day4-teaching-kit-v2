@@ -1,0 +1,283 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Day 4 — Multi‑Vendor Configuration & Ansible</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --bg:#0b1020; --fg:#f2f4f8; --muted:#a7b0c0; --accent:#66d9ef; --good:#A7E8BD; --warn:#FFB86C; --bad:#FF6B6B; }
+  html,body{height:100%;margin:0;background:var(--bg);color:var(--fg);font-family:Inter,Segoe UI,Roboto,Helvetica,Arial,sans-serif;}
+  .deck{position:relative;height:100%;overflow:hidden;}
+  .slide{box-sizing:border-box; width:100vw; height:100vh; padding:64px 72px; display:none;}
+  .slide.current{display:block;}
+  h1,h2,h3{margin:0 0 16px 0; line-height:1.2}
+  h1{font-size:56px}
+  h2{font-size:40px}
+  h3{font-size:28px;color:var(--accent)}
+  p{font-size:22px; line-height:1.5; color:var(--fg)}
+  ul{font-size:24px; line-height:1.5}
+  code, pre{background:#0d1328; color:#e6edf7; border:1px solid #1d254a; border-radius:8px}
+  code{padding:2px 6px}
+  pre{padding:16px; overflow:auto; font-size:18px}
+  .muted{color:var(--muted)}
+  .kicker{color:var(--accent); text-transform:uppercase; letter-spacing:.08em; font-weight:600; font-size:14px}
+  .two-col{display:grid; grid-template-columns:1fr 1fr; gap:28px}
+  .note{display:none; position:absolute; bottom:0; left:0; right:0; background:#0d1328; color:#c9d4ff; padding:16px 24px; border-top:1px solid #1d254a; max-height:40vh; overflow:auto}
+  .show-notes .note{display:block}
+  .progress{position:absolute; bottom:0; left:0; height:6px; background:linear-gradient(90deg,var(--accent),#7ee9ff);}
+  .foot{position:absolute; bottom:12px; right:20px; color:var(--muted); font-size:14px}
+  .badge{display:inline-block; padding:2px 8px; border:1px solid #2b335c; border-radius:999px; font-size:14px; color:#c9d4ff}
+  .good{color:var(--good)} .bad{color:var(--bad)} .warn{color:var(--warn)}
+  .center{display:flex; align-items:center; justify-content:center; height:100%}
+  .quote{font-size:32px; font-style:italic}
+  .kbd{border:1px solid #a7b0c0; padding:.2em .45em; border-radius:6px; font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;}
+  @media print{
+    .note{display:block; position:relative; border:none; max-height:none}
+    .foot, .progress{display:none}
+    .slide{page-break-after:always; display:block}
+    .deck{overflow:visible}
+  }
+</style>
+</head>
+<body>
+<div class="deck" id="deck">
+
+<section class="slide current">
+  <div class="kicker">Day 4 — Integrated Python for Network Engineers</div>
+  <h1>Multi‑Vendor Configuration & Ansible</h1>
+  <p class="muted">Idempotent changes • Diffs • Commit‑Confirm • Staged Rollouts • Validation</p>
+  <div class="note">
+    <strong>Teaching goal:</strong> Give students a repeatable, safe pattern for multi‑vendor change (IOS‑XE + Junos) using Ansible modules and platform‑aware inventories. Emphasize check/diff, commit‑confirm, validations, and blast‑radius control.
+  </div>
+</section>
+
+<section class="slide">
+  <h2>Agenda</h2>
+  <ul>
+    <li>Why Ansible (and where Nornir/pyATS fit)</li>
+    <li>Inventory & group strategy (platform × rollout)</li>
+    <li>Idempotent config: <code>--check</code>, <code>--diff</code>, commit‑confirm</li>
+    <li>Validation & rollback patterns</li>
+    <li>Live demo (Lab 4A)</li>
+    <li>Stretch: OSPF timers (Lab 4B)</li>
+  </ul>
+  <div class="note">Tell them Day 5 is the capstone where they combine inventory + observability + change. This slide sets expectations for hands‑on time today.</div>
+</section>
+
+<section class="slide">
+  <h2>Best‑Practice Stack</h2>
+  <div class="two-col">
+    <div>
+      <h3>Config plane</h3>
+      <ul>
+        <li><strong>NETCONF</strong> or RESTCONF (YANG) for transactions</li>
+        <li>Ansible for policy/diffs and governance</li>
+        <li>CLI/Netmiko as break‑glass only</li>
+      </ul>
+      <h3>State/telemetry</h3>
+      <ul><li>gNMI + OpenConfig; vendor REST only if needed</li></ul>
+    </div>
+    <div>
+      <h3>Safety</h3>
+      <ul>
+        <li>Canaries → small batches → expand</li>
+        <li><span class="badge">commit‑confirm</span> on Junos</li>
+        <li>Validation gates & circuit breakers</li>
+      </ul>
+      <h3>Governance</h3>
+      <ul>
+        <li>Git + PR review</li>
+        <li>Artifacts: diffs, logs, validation evidence</li>
+      </ul>
+    </div>
+  </div>
+  <div class="note">Anchor this to previous days: they already saw REST and SNMP. Today is the config plane with transactions and idempotence.</div>
+</section>
+
+<section class="slide">
+  <h2>Inventory Strategy</h2>
+  <pre><code>all:
+  children:
+    junos:
+      children:
+        canary:
+          hosts: { jnx-nyc-01: {{ ansible_host: 192.0.2.11 }} }
+        prod:
+          hosts: { jnx-sfo-01: {{ ansible_host: 192.0.2.21 }} }
+      vars: { ansible_connection: netconf, ansible_network_os: junipernetworks.junos.junos }
+    ios:
+      children:
+        canary:
+          hosts: { ios-chi-01: {{ ansible_host: 198.51.100.31 }} }
+      vars: { ansible_connection: network_cli, ansible_network_os: cisco.ios.ios }</code></pre>
+  <p class="muted">Group by <em>platform</em> and by <em>rollout stage</em>. Keep canaries small and representative.</p>
+  <div class="note">Walk slowly. Explain how group_vars set per‑platform defaults, while host_vars capture exceptions. Stress that this layout scales to 100k devices by slicing the fleet into batches.</div>
+</section>
+
+<section class="slide">
+  <h2>ansible.cfg Defaults (for networks)</h2>
+  <ul>
+    <li><code>forks=50</code> start conservative; tune later</li>
+    <li><code>stdout_callback=yaml</code>, <code>log_path=logs/ansible.log</code></li>
+    <li>SSH ControlPersist & pipelining for speed</li>
+    <li>Persistent connection timeouts tuned for slow control planes</li>
+  </ul>
+  <div class="note">Show them where these map into the repo. Remind that per‑task timeouts also exist and matter for long show commands.</div>
+</section>
+
+<section class="slide">
+  <h2>Idempotence: what it means here</h2>
+  <ul>
+    <li>Running the same playbook twice → 2nd run makes <em>no changes</em></li>
+    <li>Use <code>--check</code> and <code>--diff</code> to preview</li>
+    <li>On Junos, pair with <span class="badge">commit‑confirm</span> to auto‑rollback if validation fails</li>
+  </ul>
+  <div class="note">Demo later: rerun Lab 4A and show “changed=0”.</div>
+</section>
+
+<section class="slide">
+  <h2>Vendor Tasks (Junos)</h2>
+  <pre><code>- junipernetworks.junos.junos_config:
+  lines:
+    - set vlans {{ vlan_name }} vlan-id {{ vlan_id }}
+    - set interfaces {{ junos_access_port }} unit 0 family ethernet-switching port-mode access
+    - set interfaces {{ junos_access_port }} unit 0 family ethernet-switching vlan members {{ vlan_name }}
+    - set interfaces {{ junos_access_port }} description {{ iface_desc }}
+  commit: yes
+  confirm: {{ commit_confirm_seconds }}
+  diff: true</code></pre>
+  <div class="note">Explain the confirm timer and why you only “disarm” it after validation passes.</div>
+</section>
+
+<section class="slide">
+  <h2>Vendor Tasks (IOS‑XE)</h2>
+  <pre><code>- cisco.ios.ios_config:
+  parents: ["vlan {{ vlan_id }}"]
+  lines: ["name {{ vlan_name }}"]
+- cisco.ios.ios_config:
+  parents: ["interface {{ ios_access_port }}"]
+  lines:
+    - description {{ iface_desc }}
+    - switchport mode access
+    - switchport access vlan {{ vlan_id }}</code></pre>
+  <p class="muted">IOS tips: use <code>parents</code> for hierarchy; set <code>save_when: modified</code> to write NVRAM only when needed.</p>
+  <div class="note">Call out that IOS lacks a native transaction/rollback like Junos; we rely on batch size and validation.</div>
+</section>
+
+<section class="slide">
+  <h2>Validation Gates</h2>
+  <div class="two-col">
+    <div>
+      <h3>IOS</h3>
+      <pre><code>ios_command:
+  commands:
+    - show vlan brief | include {{ vlan_id }}
+    - show interface {{ ios_access_port }} description</code></pre>
+    </div>
+    <div>
+      <h3>Junos</h3>
+      <pre><code>junos_command:
+  commands:
+    - show vlans | display set | match {{ vlan_name }}
+    - show interfaces descriptions {{ junos_access_port }}</code></pre>
+    </div>
+  </div>
+  <div class="note">Tie success of these validations to whether you confirm the Junos commit. On failure, keep the confirm timer running and let it auto‑rollback.</div>
+</section>
+
+<section class="slide">
+  <h2>Rollout Controls</h2>
+  <ul>
+    <li><strong>Start with canaries</strong> (<span class="kbd">--limit canary</span>)</li>
+    <li><strong>Serial waves</strong>: <code>serial: 25</code> (adjust to device class)</li>
+    <li>Stop on elevated failures (circuit breaker)</li>
+    <li>Collect artifacts: diffs, logs, validation outputs</li>
+  </ul>
+  <div class="note">Give a concrete “blast radius” example: with serial=25 on a 5k device fleet you touch only 25 at a time.</div>
+</section>
+
+<section class="slide">
+  <h2>Live Demo Plan (Lab 4A)</h2>
+  <ol>
+    <li>Install collections: <code>ansible-galaxy install -r requirements.yml</code></li>
+    <li>Show inventory & group_vars; update two canaries</li>
+    <li>Run <code>preflight.yml</code> to collect facts</li>
+    <li>Run <code>lab4a...</code> with <code>--check --diff</code></li>
+    <li>Apply to canaries; watch Junos confirm/validate/commit</li>
+    <li>Re‑run to prove idempotence</li>
+  </ol>
+  <div class="note">If the lab gear is busy, use the offline fixtures to narrate the flow and still show diffs and validations.</div>
+</section>
+
+<section class="slide">
+  <h2>Stretch: OSPF timers (Lab 4B)</h2>
+  <ul>
+    <li>Change hello/dead on a lab interface</li>
+    <li>Expect a brief neighbor flap; verify back to FULL</li>
+    <li>Use <code>serial</code> and maintenance‑window cautions</li>
+  </ul>
+  <div class="note">Make clear this is optional and requires active OSPF in lab.</div>
+</section>
+
+<section class="slide">
+  <h2>Common Failure Modes</h2>
+  <ul>
+    <li>NETCONF not enabled / TCP 830 blocked <span class="bad">→ fix device services/firewall</span></li>
+    <li>SSH key / auth mismatch <span class="bad">→ test manual SSH, use Vault if needed</span></li>
+    <li>Concurrency too high <span class="warn">→ lower forks/serial</span></li>
+    <li>Template mismatch <span class="warn">→ show how to use Jinja conditionals</span></li>
+  </ul>
+  <div class="note">Have the troubleshooting playbook ready; show how to isolate by platform or site.</div>
+</section>
+
+<section class="slide">
+  <h2>Where Nornir / pyATS fit</h2>
+  <ul>
+    <li>Nornir: custom batching, multi‑protocol orchestration in Python</li>
+    <li>pyATS/Genie: parse/validate complex assertions</li>
+  </ul>
+  <p class="muted">Keep Ansible as the policy + audit layer.</p>
+  <div class="note">Give one concrete example: Nornir service that mixes NETCONF (config) and gNMI (state) with rate‑limiting.</div>
+</section>
+
+<section class="slide">
+  <h2>Takeaways</h2>
+  <ul>
+    <li>Use YANG‑based APIs (NETCONF/RESTCONF) for config</li>
+    <li>Protect changes with canaries, serial, and commit‑confirm</li>
+    <li>Always validate; collect artifacts for audit</li>
+  </ul>
+  <div class="note">Preview Day 5: students will execute a capstone and present their evidence bundle.</div>
+</section>
+
+<section class="slide center">
+  <h2>Q &amp; A</h2>
+  <p class="muted">Then: students run Lab 4A on canaries.</p>
+  <div class="note">Invite specific questions: “When would you choose RESTCONF over NETCONF?”, “How do you decide batch size?”</div>
+</section>
+
+<div class="foot">Press <span class="kbd">→</span>/<span class="kbd">←</span> to navigate, <span class="kbd">N</span> to toggle notes, <span class="kbd">P</span> to print.</div>
+<div class="progress" id="progress" style="width:0%"></div>
+</div>
+<script>
+(function(){
+  const slides=[...document.querySelectorAll('.slide')];
+  let i=0;
+  const deck=document.getElementById('deck');
+  const progress=document.getElementById('progress');
+  function show(n){
+    slides[i].classList.remove('current');
+    i=(n+slides.length)%slides.length;
+    slides[i].classList.add('current');
+    progress.style.width=((i+1)/slides.length*100)+'%';
+  }
+  window.addEventListener('keydown',e=>{
+    if(['ArrowRight','PageDown',' '].includes(e.key)) show(i+1);
+    if(['ArrowLeft','PageUp'].includes(e.key)) show(i-1);
+    if(e.key==='n' || e.key==='N') deck.classList.toggle('show-notes');
+    if(e.key==='p' || e.key==='P') window.print();
+  });
+})();
+</script>
+</body>
+</html>
